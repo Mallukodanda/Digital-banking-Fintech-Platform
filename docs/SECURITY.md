@@ -34,7 +34,7 @@ flowchart TD
 
 ### D. Zero-Secret Architecture
 - No API keys, passwords, or JWT secrets are stored in Git.
-- Configuration templates are provided via [`.env.example`](file:///c:/Users/mallu/OneDrive/Documents/Digital-banking-Fintech-Platform/Digital-banking-Fintech-Platform/.env.example) and injected via environment variables at runtime.
+- Configuration templates are provided via [`.env.example`](../.env.example) and injected via environment variables at runtime.
 
 ### E. Distributed Tracing & Audit Logging
 - **`X-Correlation-Id`**: Propagated via SLF4J MDC across threads and asynchronous Kafka event headers.

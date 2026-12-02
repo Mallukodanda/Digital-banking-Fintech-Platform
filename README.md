@@ -1,201 +1,198 @@
 # Digital Banking & FinTech Platform
 
-> [!CAUTION]
-> **EDUCATIONAL SIMULATION DISCLAIMER**
-> This repository is an **educational FinTech software simulation** designed for engineering research, distributed systems architecture study, and full-stack development demonstrations. It is **NOT** a real banking product and does not hold banking licenses, regulatory compliance certifications (e.g. PCI-DSS, SOC2, RBI, Federal Reserve), or financial guarantees. Do not use this software for live financial transactions.
+> [!NOTE]
+> **Educational Project**: This is a local full-stack digital banking simulation built for learning and demonstration. It is not deployed and is not intended for real financial transactions.
+
+A full-stack digital banking platform built with **Java 21**, **Spring Boot 3.2**, **PostgreSQL 16**, **Redis 7**, **Apache Kafka 3.7 (KRaft)**, and **React 18 + TypeScript**. It simulates core banking transfers using a double-entry ledger, idempotency protection, transactional outbox events, rule-based fraud alerts, notifications, and audit logging.
 
 ---
 
-## 1. Project Overview
-
-The **Digital Banking & FinTech Platform** is a distributed financial software system built on Java 21, Spring Boot 3.2, PostgreSQL 16, Redis 7, Apache Kafka 3.7 (KRaft), and React 18 with TypeScript. 
-
-It provides an immutable **Double-Entry General Ledger Engine**, cryptographic request idempotency, transactional outbox event streaming, real-time fraud scoring, Write-Once-Read-Many (WORM) audit logging, and modern customer/admin portals.
-
----
-
-## 2. The Problem & Solution
-
-### The Challenge in Financial Engineering
-Traditional monolithic applications often suffer from:
-- **Dual-Write Anomalies**: Database commits succeed but message broker publishes fail, causing out-of-sync distributed states.
-- **Rounding & Precision Errors**: Floating-point mathematics leaking fractional pennies.
-- **Race Conditions & Double-Spending**: Concurrent transfer submissions causing negative account balances or deadlocks.
-- **Replay Vulnerabilities**: Network retries causing duplicate funds transfers.
-
-### The Engineering Solution
-1. **Mathematical Ledger Conservation**: Double-entry ledger architecture enforcing $\sum \text{Debits} == \sum \text{Credits}$ with `NUMERIC(19, 4)` precision.
-2. **Transactional Outbox Pattern**: Atomic database writes for both ledger entries and domain events, paired with an asynchronous poller providing At-Least-Once Kafka streaming.
-3. **Deterministic Row Locking**: Account locks ordered by natural UUIDs (`min(A, B)` then `max(A, B)`), mathematically eliminating database deadlocks.
-4. **Cryptographic Idempotency State Machine**: Client `X-Idempotency-Key` and SHA-256 fingerprint validation to cache and return identical receipts in $< 5\text{ms}$.
-
----
-
-## 3. Architecture Overview
+## How It Works
 
 ```mermaid
-flowchart TD
-    subgraph Client_Tier [Client & Gateway]
-        UI[React 18 TypeScript Portal] -->|HTTPS :3000| Nginx[Nginx Reverse Proxy]
-        Nginx -->|X-Correlation-Id / JWT| SpringApp[Spring Boot 3.2 Core Banking API :8080]
-    end
-
-    subgraph Security_Context [Security & Routing]
-        SpringApp --> JWTFilter[JWT Auth & RBAC Validator]
-        JWTFilter --> MDCContext[MDC Correlation Tracer]
-    end
-
-    subgraph Core_Engine [Core Banking Ledger & Persistence]
-        MDCContext --> IdempCheck[Idempotency Fingerprint Engine]
-        IdempCheck --> LockManager[Deterministic Row Lock Manager]
-        LockManager --> LedgerEngine[Double-Entry Ledger Engine]
-        LedgerEngine --> Postgres[(PostgreSQL 16 Multi-Table Schema)]
-        LedgerEngine --> OutboxTable[(Transactional Outbox Table)]
-        SpringApp --> CacheLayer[(Redis 7 Cache-Aside)]
-    end
-
-    subgraph Event_Driven [Asynchronous Event Workers]
-        OutboxTable -.-> OutboxWorker[Outbox Poller]
-        OutboxWorker --> KafkaBroker[[Apache Kafka 3.7 KRaft]]
-        KafkaBroker --> FraudService[Fraud Detection Engine]
-        KafkaBroker --> NotifyService[In-App Notification Worker]
-        KafkaBroker --> AuditService[WORM Audit Log Worker]
-    end
-
-    subgraph Observability_Tier [SRE & Telemetry]
-        SpringApp --> Actuator[Spring Boot Actuator :8080/actuator]
-        Actuator --> Prometheus[Prometheus Scraper :9090]
-        Prometheus --> Grafana[Grafana Dashboards :3001]
-    end
+flowchart LR
+    UI["React Portal (Customer & Admin)"] --> API["Spring Boot API :8080"]
+    API -->|"ACID Double-Entry Ledger + Outbox"| PG[(PostgreSQL 16)]
+    API -->|"Cache-Aside"| Redis[(Redis 7)]
+    PG -->|"Outbox Poller (every 2s)"| Kafka[[Apache Kafka]]
+    Kafka --> Fraud["Fraud Detection Consumer"]
+    Kafka --> Notify["Notification Consumer"]
+    Kafka --> Audit["Audit Log Consumer"]
+    API -->|"Metrics"| Prom["Prometheus :9095"] --> Graf["Grafana :3001"]
 ```
+
+1. **Authentication & Access Control**: Users log in with email/password to receive a JWT access token (15 min) and refresh token (7 days). Customers access their own accounts, transfers, beneficiaries, and notifications; admins access fraud reviews, account freeze controls, and audit logs.
+2. **Double-Entry Transfers & Concurrency**: Every transfer creates balanced `DEBIT` and `CREDIT` legs (`NUMERIC(19, 4)` precision) in PostgreSQL. Account rows are locked in sorted UUID order (`min(id)`, `max(id)`) to prevent deadlocks, and `X-Idempotency-Key` prevents duplicate charges on retries.
+3. **Transactional Outbox & Kafka Events**: Transfer records and `outbox_events` rows are saved in the same database transaction. A background scheduler polls pending outbox events and publishes them to Kafka (`banking.transactions.completed`).
+4. **Async Consumers**:
+   - **Fraud Detection** scores transactions using rules for large amounts (`> 50,000`), round-amount structuring (multiples of `10,000`), and rapid velocity (`>= 3` transfers in 5 minutes), creating alerts when the score reaches the threshold (`60`).
+   - **Notifications** saves in-app alerts for completed transfers and fraud events.
+   - **Audit Logging** appends immutable audit records for transfers, account status changes, and admin actions.
 
 ---
 
-## 4. Key Platform Features
+## Features
 
-- **Double-Entry General Ledger**: Immutable journal entries and transaction legs with running balances.
-- **Account Management**: Support for Checking and Savings accounts with active/frozen lifecycle controls.
-- **Beneficiary Management**: Secure validation and management of transfer recipients.
-- **Transactional Outbox**: Guaranteed Kafka event delivery without dual-write hazards.
-- **Real-Time Fraud Detection Engine**: Multi-heuristic rule evaluations (large transaction velocity, round-amount structuring, rapid repeat transfers).
-- **WORM Audit Trail**: Write-Once-Read-Many regulatory audit logging with actor IDs and IP addresses.
-- **Full-Stack React Portal**: 14 modular responsive interfaces for customers and bank administrators.
-- **Enterprise Observability**: Prometheus metrics, custom Micrometer telemetry, Actuator health probes, and Grafana dashboards.
+- **Customer Portal**: Dashboard, Checking/Savings account creation, P2P funds transfers, saved beneficiaries with account verification, paginated transaction history, statements, in-app notifications, and profile view.
+- **Admin Portal**: Admin overview, fraud alert queue (confirm/dismiss alerts), account status management (`ACTIVE` / `FROZEN`), and filterable audit logs.
+- **Local Observability & Admin UIs**: Swagger API docs, Spring Boot Actuator, Prometheus metrics, pre-configured Grafana dashboard, pgAdmin, RedisInsight, and Kafka UI.
 
 ---
 
-## 5. Technology Stack
+## Tech Stack
 
-| Layer | Technology |
-| :--- | :--- |
-| **Backend Core** | Java 21, Spring Boot 3.2.4, Spring Security 6, Spring Data JPA, Hibernate 6 |
-| **Frontend Portal** | React 18, TypeScript 5, Vite, TanStack Query v5, Tailwind CSS, Lucide Icons, Axios |
-| **Database & Schema** | PostgreSQL 16, Flyway Migrations |
-| **In-Memory Cache** | Redis 7 (Cache-Aside with proactive invalidations) |
-| **Event Streaming** | Apache Kafka 3.7.0 (KRaft Mode, Zero Zookeeper dependency) |
-| **Observability** | Spring Boot Actuator, Micrometer, Prometheus, Grafana 10.4 |
-| **Testing** | JUnit 5, Mockito, Spring Boot Test, JaCoCo ($\ge 80\%$ Coverage Gate) |
-| **DevOps & Containers** | Multi-Stage Dockerfiles, Docker Compose, GitHub Actions CI/CD |
+- **Backend**: Java 21, Spring Boot 3.2.4, Spring Security 6, Spring Data JPA, Flyway, Spring Kafka
+- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Axios
+- **Data & Messaging**: PostgreSQL 16, Redis 7, Apache Kafka 3.7.0 (KRaft mode)
+- **Monitoring & Testing**: Actuator, Micrometer, Prometheus, Grafana, JUnit 5, Mockito, JaCoCo
 
 ---
 
-## 6. Project Structure
+## How to Run Locally
 
-```
-.
-├── .github/
-│   ├── workflows/
-│   │   ├── ci.yml                 # PR & Push CI pipeline (Tests + Coverage + Lint)
-│   │   ├── docker-publish.yml     # Multi-stage Docker build, Trivy scan & GHCR push
-│   │   └── cd-deploy.yml          # Staging/Prod zero-downtime CD with approval gates
-│   └── dependabot.yml             # Automated weekly package updates
-├── docker/
-│   ├── prometheus/                # Prometheus scrape configurations
-│   └── grafana/                   # Auto-provisioned SRE dashboards & datasources
-├── docs/
-│   ├── ARCHITECTURE.md            # In-depth system architecture & decomposition
-│   ├── DATABASE.md                # ERD, Flyway schemas & ledger invariants
-│   ├── API.md                     # Complete REST API specification
-│   ├── SECURITY.md                # JWT rotation, RBAC & cryptographic governance
-│   ├── KAFKA.md                   # Topics, event envelopes & consumer groups
-│   ├── DEPLOYMENT.md              # Docker & infrastructure deployment guide
-│   ├── TESTING.md                 # 10-layer test pyramid & coverage verification
-│   ├── TROUBLESHOOTING.md         # Operational runbook & incident diagnosis
-│   └── DEVELOPMENT_SETUP.md       # Local developer onboarding guide
-├── frontend/                      # React 18 TypeScript Vite Application
-│   ├── src/
-│   │   ├── api/                   # Axios client with 401 refresh token queue
-│   │   ├── components/            # UI components, modals & layout navigation
-│   │   ├── context/               # Auth & Notification React Contexts
-│   │   └── pages/                 # 14 Customer, Admin, and Public pages
-│   ├── Dockerfile                 # Multi-stage frontend container build
-│   └── nginx.conf                 # Edge reverse proxy & SPA router
-├── src/                           # Spring Boot 3.2 Java 21 Core Banking
-│   ├── main/
-│   │   ├── java/com/fintech/bank/ # Controllers, Services, Entities, Repositories
-│   │   └── resources/             # Flyway SQL migrations, application YAMLs
-│   └── test/                      # 29 test suites across 10 architectural layers
-├── docker-compose.yml             # 7-container local topology
-├── Dockerfile                     # Multi-stage backend container build
-└── pom.xml                        # Maven dependencies & JaCoCo configuration
-```
+### Option 1: Run Everything with Docker Compose (Recommended)
+
+**Prerequisites**: Docker Desktop (or Docker Engine + Docker Compose v2).
+
+1. Clone the repository and enter the project folder:
+   ```bash
+   git clone https://github.com/Mallukodanda/Digital-banking-Fintech-Platform.git
+   cd Digital-banking-Fintech-Platform
+   ```
+
+2. Create `.env` from the template:
+   ```bash
+   # Linux / macOS / Git Bash
+   cp .env.example .env
+
+   # Windows PowerShell
+   Copy-Item .env.example .env
+   ```
+
+3. Build and start all containers:
+   ```bash
+   docker compose up --build -d
+   ```
+
+4. Check container status:
+   ```bash
+   docker compose ps
+   ```
+
+5. Stop everything when done:
+   ```bash
+   docker compose down
+   ```
+   *(Add `-v` if you also want to clear database/cache volumes and reset seed data.)*
+
+### Option 2: Run Backend & Frontend Directly (Dev Mode)
+
+**Prerequisites**: Java 21, Maven 3.9+, Node.js 20+, and Docker (for Postgres, Redis, Kafka).
+
+1. Start the supporting services in Docker:
+   ```bash
+   docker compose up -d postgres redis kafka
+   ```
+
+2. Run the Spring Boot backend (`dev` profile connects to Postgres on `localhost:5433`, Redis on `6379`, Kafka on `9092`):
+   ```bash
+   mvn spring-boot:run -Dspring-boot.run.profiles=dev
+   ```
+
+3. In a second terminal, start the React frontend:
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+   The dev UI will be available at `http://localhost:5173`.
 
 ---
 
-## 7. Quick Start: Running Locally with Docker
+## How to Use
 
-### Prerequisites
-- Docker Engine 24+ & Docker Compose v2+
+### Service URLs
 
-### One-Line Launch
-```bash
-# 1. Clone repository
-git clone https://github.com/Mallukodanda/Digital-banking-Fintech-Platform.git
-cd Digital-banking-Fintech-Platform
-
-# 2. Copy environment template
-cp .env.example .env
-
-# 3. Build and start all 7 containers
-docker compose up --build -d
-```
-
-### Accessing the System
-
-| Application | URL | Default Credentials |
+| Service | URL | Credentials / Notes |
 | :--- | :--- | :--- |
-| **Banking Portal** | `http://localhost:3000` | Customer: `customer@bank.com` / `Customer@123`<br/>Admin: `admin@bank.com` / `Admin@123` |
-| **Swagger API Docs** | `http://localhost:8080/swagger-ui.html` | N/A (Public API documentation) |
-| **Actuator Health** | `http://localhost:8080/actuator/health` | Subsystem status probes |
-| **Prometheus** | `http://localhost:9090` | Time-series query interface |
-| **Grafana Dashboards**| `http://localhost:3001` | User: `admin` / Password: `admin_observability_2026` |
+| **Banking Web App (Docker)** | `http://localhost:3002` | Use demo accounts below or register a new user |
+| **Banking Web App (Vite Dev)** | `http://localhost:5173` | Only when running `npm run dev` locally |
+| **Swagger API Docs** | `http://localhost:8080/swagger-ui.html` | Interactive REST API explorer |
+| **Backend Health Check** | `http://localhost:8080/actuator/health` | Also `GET /api/v1/health` |
+| **Grafana** | `http://localhost:3001` | `admin` / `admin_observability_2026` |
+| **Prometheus** | `http://localhost:9095` | Metrics query UI |
+| **Kafka UI** | `http://localhost:8085` | Inspect Kafka topics & messages |
+| **pgAdmin** | `http://localhost:5050` | `admin@bank.com` / `admin` |
+| **RedisInsight** | `http://localhost:5540` | Inspect cached keys |
+
+### Pre-Seeded Demo Accounts
+
+The database automatically seeds these accounts on startup:
+
+| Role | Email | Password | Details |
+| :--- | :--- | :--- | :--- |
+| **Customer** | `customer@bank.com` | `Customer@123` | Alex Mercer — Checking account `100000000001` (`₹50,000.00 INR`), Sarah saved as beneficiary |
+| **Customer** | `sarah@bank.com` | `Sarah@123` | Sarah Connor — Checking account `100000000002` (`₹10,000.00 INR`) |
+| **Admin** | `admin@bank.com` | `Admin@123` | Access to `/admin` portal (Fraud Alerts, Audit Logs, Account Controls) |
+
+### Quick Walkthrough
+
+1. **Sign in as a Customer**: Open `http://localhost:3002` (or `http://localhost:5173` in dev mode) and log in with `customer@bank.com` / `Customer@123`.
+2. **Make a Transfer**: Go to **Transfer Money**, select your account (`100000000001`), send money to Sarah (`100000000002`), and watch balances update.
+3. **Check Statements & Notifications**: Open **Transactions**, **Statements**, and **Notifications** to see ledger entries and transfer alerts.
+4. **Test Fraud & Admin Controls**: Make 3 quick round-amount transfers (e.g., `₹10,000` each) to trigger a fraud alert, then log in as `admin@bank.com` / `Admin@123` to review **Fraud Alerts**, filter **Audit Logs**, or freeze/unfreeze accounts.
 
 ---
 
-## 8. Running Tests & Quality Verification
+## Running Tests
 
+### Backend Tests & Coverage
 ```bash
-# Execute all 29 test suites across 10 layers
+# Run all 35 JUnit test suites
 mvn clean test
 
-# Run JaCoCo coverage analysis (enforces >= 80% instruction coverage)
+# Generate JaCoCo report and check >= 80% instruction coverage
 mvn jacoco:report jacoco:check
+```
+Coverage reports are generated at `target/site/jacoco/index.html`.
+
+### Frontend Type Check & Build
+```bash
+cd frontend
+npx tsc --noEmit
+npm run build
 ```
 
 ---
 
-## 9. Limitations & Future Enhancements
+## Project Structure
 
-### Current Educational Limitations
-- **Single-Currency Engine**: Default ledger operations use standard internal base currency (`INR`). Multi-currency FX conversion with real-time rate feeds is a future milestone.
-- **Simulated Notifications**: Notifications are persisted for in-app display; external SMS/Email gateways are mocked.
-
-### Future Roadmap
-- **Open Banking & PSD2 Compliance**: Open banking REST APIs with OAuth2 mTLS consent management.
-- **AI-Driven Anomaly Detection**: Graph neural network (GNN) model integration for fraud ring detection.
-- **Cross-Border FX Clearing**: Multi-currency nostro/vostro ledger accounts.
+```text
+.
+├── .github/workflows/ci.yml   # GitHub Actions CI (backend tests, JaCoCo, frontend build)
+├── docker/                    # Prometheus & Grafana provisioning and dashboard JSON
+├── docs/                      # Detailed architecture, DB, API, Kafka, security & setup notes
+├── frontend/                  # React 18 + TypeScript + Vite SPA + Nginx config
+├── src/
+│   ├── main/java/com/fintech/bank/  # Controllers, services, entities, security, Kafka consumers
+│   ├── main/resources/              # application*.yml, Flyway migrations (V1-V4), logback config
+│   └── test/java/com/fintech/bank/  # Unit, controller, security, concurrency & integration tests
+├── .env.example               # Local environment variables template
+├── Dockerfile                 # Backend multi-stage container build
+├── docker-compose.yml         # Local Docker stack (app + DB/cache/Kafka + monitoring & admin UIs)
+└── pom.xml                    # Maven dependencies and JaCoCo configuration
+```
 
 ---
 
-## 10. License
-This project is open-source under the MIT License.
+## More Documentation
+
+For deeper technical details, see the `docs/` folder:
+- [Architecture](docs/ARCHITECTURE.md)
+- [Database Schema](docs/DATABASE.md)
+- [REST API Reference](docs/API.md)
+- [Kafka Events](docs/KAFKA.md)
+- [Security Design](docs/SECURITY.md)
+- [Development Setup](docs/DEVELOPMENT_SETUP.md)
+- [Testing Strategy](docs/TESTING.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
